@@ -24,9 +24,11 @@ import uuid
 __version__ = "0.1.0"
 
 
-UI = {"tap", "type", "see", "gone"}
+UI = {"tap", "type", "see", "gone", "scroll"}
 ACTIONS = sorted(UI | {"relaunch", "file"})
 ASSERTIONS = {"see", "gone", "file"}
+# Swipes each way before a scroll step gives up.
+SCROLL_LIMIT = 12
 MODELS = {"ollama": "phi4", "anthropic": "claude-haiku-4-5-20251001", "openai": "gpt-4o-mini"}
 COMPILER_FIELDS = ("label", "identifier", "role", "path", "text")
 COMPILER_SCHEMA = {
@@ -76,6 +78,8 @@ def plan(value, *, fragment=False):
             allowed.add("occurrence")
             if type(step["occurrence"]) is not int or step["occurrence"] < 1:
                 raise Invalid(f"Step {i}: occurrence is a positive 1-based match number")
+        if action == "scroll":
+            allowed.add("within")
         if action == "type":
             allowed.add("text")
             if not isinstance(step.get("text"), str):
@@ -234,6 +238,7 @@ def compile_line(line, provider, model):
         'Use exact visible labels or explicit accessibility identifiers. Do not invent labels, '
         'identifiers, paths, text, or outcomes. Role is optional. '
         'Use relaunch to reopen the app. Use file only for a provided relative app container path or glob. '
+        'Use scroll to bring a named control into view. '
         'Use manual for manual or hardware-only checks or wording that cannot be expressed as an action. '
         'Set every unused field to null.\n\nChecklist line:\n'
     )
@@ -279,8 +284,12 @@ def parse_checklist(checklist, provider, model=None):
                            + r'(?: label| button| text)? (is visible|appears|is not visible|is gone|is absent)',
                            clause, re.IGNORECASE)
         file = re.fullmatch(r'(?:Check|Verify) that a new file exists at ' + phrase, clause, re.IGNORECASE)
+        scroll = re.fullmatch(r'Scroll to (?:the )?' + phrase + r'(?: in (?:the )?' + phrase + r')?', clause, re.IGNORECASE)
         if tap:
             steps.append({"action": "tap", "label": tap[1] or tap[2]})
+        elif scroll:
+            area = scroll[3] or scroll[4]
+            steps.append({"action": "scroll", "label": scroll[1] or scroll[2], **({"within": area} if area else {})})
         elif numbered_tap:
             steps.append({"action": "tap", "label": numbered_tap[2] or numbered_tap[3],
                           "occurrence": int(numbered_tap[1])})
@@ -374,11 +383,57 @@ def find_files(container, pattern):
     return files
 
 
+def scroll_areas(capture, within):
+    areas = {}
+    for row in capture.get("scroll") or []:
+        ref, affordance, _, label, _, identifier = re.split(r"(?<!\\)\|", row, maxsplit=5)
+        if "swipe" in affordance.split(",") and (within is None or within in (label, identifier)):
+            areas[ref] = identifier or label or "unnamed"
+    return areas
+
+
+def scroll_to(step, udid, evidence, wait):
+    """Swipes one scrolling area until the target is on screen: first down the content, then back up."""
+    selector = step.get("label") or step["identifier"]
+    within = step.get("within")
+
+    def look():
+        capture = mcp(udid, "snapshot-ui", timeout=max(30, wait))["capture"]
+        evidence.write_text(json.dumps(capture, ensure_ascii=False, indent=2) + "\n")
+        return capture
+
+    capture = look()
+    if matches(capture, step):
+        return f"Already on screen: {selector}"
+    swipes = 0
+    # A swipe up brings up what is below. When the screen stops changing, the end is reached.
+    for direction in ("up", "down"):
+        for _ in range(SCROLL_LIMIT):
+            areas = scroll_areas(capture, within)
+            if not areas:
+                raise Failed(f"No scrolling area called {within!r} is on screen" if within else "Nothing on screen scrolls")
+            if len(areas) > 1:
+                names = ", ".join(sorted(set(areas.values())))
+                raise Failed(f'Several areas scroll ({names}); name one: Scroll to "{selector}" in "<its identifier>"')
+            mcp(udid, "swipe", timeout=max(30, wait), withinElementRef=next(iter(areas)), direction=direction)
+            swipes += 1
+            moved = look()
+            if matches(moved, step):
+                return f"Scrolled to: {selector} ({swipes} swipe{'s' if swipes != 1 else ''})"
+            ended = moved["screenHash"] == capture["screenHash"]
+            capture = moved
+            if ended:
+                break
+    raise Failed(f"Not found after scrolling: {selector}")
+
+
 def execute(step, udid, bundle, container, before, evidence, wait):
     action = step["action"]
     if action == "relaunch":
         command("xcrun", "simctl", "launch", "--terminate-running-process", udid, bundle)
         return "Relaunched the installed app"
+    if action == "scroll":
+        return scroll_to(step, udid, evidence, wait)
     deadline = time.monotonic() + wait
     while True:
         if action == "file":
