@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+.DS_Store
+# Proof folders hold screenshots of whatever was on the simulator.
+proof/
+*-proof/
