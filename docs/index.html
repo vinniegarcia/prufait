@@ -98,6 +98,10 @@
   .verdict code { background: none; padding: 0; }
   figure { margin: 0; }
   figcaption { margin-top: 0.6rem; }
+  .demo { display: grid; grid-template-columns: minmax(0, 20rem) minmax(0, 25rem); gap: 1rem 2rem; align-items: start; margin: 1.15rem 0 clamp(2rem, 5vw, 3.5rem); }
+  .demo video { display: block; width: 100%; height: auto; aspect-ratio: 390 / 844; border: 1px solid var(--rule); }
+  .demo figcaption { margin: 0; }
+  .demo figcaption p { margin: 0 0 0.65rem; }
 
   @keyframes stamp { from { opacity: 0; transform: scale(1.7) rotate(-10deg); } to { opacity: 1; } }
   @keyframes arrive { from { opacity: 0; } to { opacity: 1; } }
@@ -149,6 +153,7 @@
   footer p { max-width: 36em; }
 
   @media (max-width: 46rem) {
+    .demo { grid-template-columns: minmax(0, 20rem); }
     .proof-head { display: none; }
     .row { grid-template-columns: minmax(0, 1fr) auto; gap: 0.3rem 0.8rem; }
     .row .line { grid-column: 1; }
@@ -187,6 +192,20 @@
     <p class="tagline">Proof of the fait accompli.</p>
     <p class="lede">A checklist in plain sentences goes in. A replay on an iOS simulator and a folder of evidence come out.</p>
   </header>
+
+  <section aria-labelledby="veganswap-demo">
+    <h2 id="veganswap-demo">Watch prufait run on VeganSwap</h2>
+    <figure class="demo">
+      <video controls playsinline preload="metadata" width="390" height="844" poster="media/veganswap-prufait.jpg" aria-labelledby="veganswap-demo">
+        <source src="media/veganswap-prufait.mp4" type="video/mp4">
+        <track kind="captions" src="media/veganswap-prufait.vtt" srclang="en" label="English" default>
+      </video>
+      <figcaption>
+        <p>A real iPhone simulator run. prufait checks that a sample recipe is vegan, saves it, and checks Saved Recipes. No model runs.</p>
+        <p class="note"><a href="media/veganswap-prufait.mp4">Open the MP4</a> · <a href="media/veganswap-prufait.vtt">Read the timed captions</a></p>
+      </figcaption>
+    </figure>
+  </section>
 
   <figure>
     <div class="proof" role="table" aria-label="An example run: each checklist line, what the run reported, and the result">

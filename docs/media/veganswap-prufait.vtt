@@ -1,0 +1,19 @@
+WEBVTT
+
+00:00:00.233 --> 00:00:04.788
+1. Confirm the sample recipe is already vegan [PASS]
+
+00:00:04.788 --> 00:00:12.483
+2. Tap Save Recipe [PASS]
+
+00:00:12.483 --> 00:00:15.071
+3. Gone Save Recipe [PASS]
+
+00:00:15.071 --> 00:00:22.530
+4. Tap Saved [PASS]
+
+00:00:22.530 --> 00:00:32.790
+5. Tap Recipes [PASS]
+
+00:00:32.790 --> 00:00:36.861
+6. Verify the Saved Recipes list is not empty [PASS]

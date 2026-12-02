@@ -4,7 +4,9 @@ Proof of the fait accompli. A checklist in plain sentences goes in; a replay on 
 folder of evidence come out.
 
 `prufait` is one Python file, [`prufait.py`](./prufait.py), standard library only. It runs locally, on a
-simulator you name, never on a phone. [docs/index.html](./docs/index.html) is this README as a page.
+simulator you name, never on a phone.
+
+[Watch a real VeganSwap run with captions](https://vinniegarcia.com/prufait/#veganswap-demo).
 
 ## Install
 
