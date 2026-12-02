@@ -94,6 +94,8 @@ These shapes compile with no model:
 | `Check that "Text" is visible.` (also `Verify`, `Make sure`, `appears`) | wait until it is on screen |
 | `Check that "Text" is gone.` (also `is not visible`, `is absent`) | wait until it is off screen |
 | ``Check that a new file exists at `tmp/*/model.usdz`.`` | one new or changed, nonempty file in the app's data container |
+| `Scroll to "Label".` | swipe the area that scrolls until that control is on screen: down its content first, then back up |
+| `Scroll to "Label" in "controls.list".` | the same, in the scrolling area with that label or accessibility identifier. Needed when more than one area scrolls; without it the step fails and lists them |
 | `Relaunch the app.` | quit and reopen the app |
 | `Manual: ...` | listed in the report as not run |
 
@@ -157,7 +159,7 @@ does not change the test result.
 
 ## What it cannot do
 
-- Scroll, drag or move a slider. Only what is on screen can be tapped or seen.
+- Drag or move a slider. It can scroll to a control, then tap or see it; that is all.
 - Tell whether a tap worked. A tap step passes when the tap was sent, so follow each tap with a check.
 - Tell that a menu item has scrolled out of sight. It is still listed, and a tap on it does nothing.
 - Catch text that shows for under about 8 seconds (a "Copied" caption). Each step takes a few seconds, so

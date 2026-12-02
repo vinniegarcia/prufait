@@ -309,7 +309,7 @@
   <section>
     <h2>What it cannot do</h2>
     <ul class="cannot">
-      <li><b>Scroll, drag or move a slider.</b> Only what is on screen can be tapped or seen.</li>
+      <li><b>Drag or move a slider.</b> It can scroll to a control, then tap or see it. That is all.</li>
       <li><b>Tell whether a tap worked.</b> A tap passes when it was sent, so follow each tap with a check.</li>
       <li><b>Tell that a menu item has scrolled out of sight.</b> It is still listed, and a tap on it does nothing.</li>
       <li><b>Catch text that shows for a few seconds.</b> Each step takes a few seconds itself, so a "Copied" caption is gone before it looks. Check what the action left behind.</li>
@@ -346,6 +346,7 @@ open /tmp/myapp-proof/index.html</pre>
         <tr><td><code>Check that "Text" is visible.</code></td><td data-h="Does">Waits until the text is on screen.</td></tr>
         <tr><td><code>Check that "Text" is gone.</code></td><td data-h="Does">Waits until it is off screen.</td></tr>
         <tr><td><code>Check that a new file exists at `tmp/*/model.usdz`.</code></td><td data-h="Does">Looks in the app's data for one new or changed file that is not empty.</td></tr>
+        <tr><td><code>Scroll to "Label".</code></td><td data-h="Does">Swipes the area that scrolls until that control is on screen. Add <code>in "its identifier"</code> when more than one area scrolls.</td></tr>
         <tr><td><code>Relaunch the app.</code></td><td data-h="Does">Quits the app and opens it again.</td></tr>
         <tr><td><code>Manual: anything a person must do.</code></td><td data-h="Does">Goes in the report as not run.</td></tr>
       </tbody>
