@@ -11,12 +11,12 @@ simulator you name, never on a phone. [docs/index.html](./docs/index.html) is th
 ```sh
 git clone https://github.com/vinniegarcia/prufait.git
 ln -s "$PWD/prufait/prufait.py" /usr/local/bin/prufait   # or anywhere on your PATH
-brew install xcodebuildmcp ffmpeg
+brew install xcodebuildmcp
 ```
 
 It needs a Mac with Xcode, and Python 3.9 or later: a full run has been done on 3.9.6 (the one Xcode ships)
-and the tests on 3.15. FFmpeg is only for the captioned video, and Ollama only for checklist lines that are
-not written in one of the exact shapes below.
+and the tests on 3.15. Install FFmpeg only if you want a standalone captioned MP4. A model is optional
+and never needed to replay a plan.
 
 ## What it does
 
@@ -24,7 +24,7 @@ not written in one of the exact shapes below.
 flowchart TD
     A[Checklist in plain sentences] --> B{compile}
     B -->|line with a quoted label| C[Matched by pattern, no model]
-    B -->|any other line| D[Local Ollama, one line at a time]
+    B -->|unmatched line| D[Selected compiler, or error in no-model mode]
     B -->|line starting Manual| M[Kept as a manual check]
     C --> P[plan.json]
     D --> P
@@ -43,9 +43,9 @@ flowchart TD
 
 Three commands:
 
-- **`compile`** reads the checklist and writes a plan. Lines with an exact quoted label never reach a model.
-  Other lines go to a local model one at a time, and a translation is rejected if its label, path or text is
-  not word for word in the line.
+- **`compile`** reads the checklist and writes a plan. Recognized literal lines never reach a model.
+  The selected compiler can translate unmatched lines, one at a time. A translation is rejected if its
+  label, identifier, path or text is not in the line.
 - **`check`** validates a plan offline. A plan must contain at least one assertion.
 - **`run`** replays the plan on one named simulator. It finds controls by exact label or identifier, waits up
   to 8 seconds per step for the expected state (`--wait`, 1 to 60), and stops at the first failure.
@@ -53,7 +53,7 @@ Three commands:
 ## Run it
 
 ```sh
-prufait compile checklist.md -o plan.json
+prufait compile checklist.md --no-model -o plan.json
 prufait check plan.json
 prufait run plan.json --simulator <UUID> --app /path/to/MyApp.app --out /tmp/myapp-proof
 open /tmp/myapp-proof/index.html
@@ -61,7 +61,7 @@ open /tmp/myapp-proof/index.html
 
 - `xcodebuildmcp simulator list` shows the simulator UUIDs. Use a dedicated simulator with test data.
 - `--app` installs a simulator build. `--bundle com.example.myapp` reuses an installed app and keeps its data.
-- `--out` must be a new folder every run. `--no-video` skips the recording and FFmpeg.
+- `--out` must be a new folder every run. `--no-video` skips the recording.
 - Setup and fixtures are the app's business and happen before the run. The runner cold-launches the app and
   does not reset its data.
 - Exit codes: `0` passed, `1` the scenario failed, `2` setup or tooling failed.
@@ -95,9 +95,28 @@ These shapes compile with no model:
 | `Relaunch the app.` | quit and reopen the app |
 | `Manual: ...` | listed in the report as not run |
 
-Any other phrasing goes to the local Ollama model `phi4` (`--model` picks another). Read the compiled plan
-before running it: a translated line may misread what was meant. A plan step can also select by accessibility
-`identifier` or `role`, and a `type` step replaces a field's contents.
+Unmatched phrasing goes to local Ollama by default. Read the compiled plan before running it: a
+translation may misread the intent. You can also write a plan directly, including steps that use
+an accessibility `identifier` or `role`, or a `type` step that replaces a field's contents.
+
+### Choose a compiler
+
+| Option for `prufait compile checklist.md` | What it uses |
+|---|---|
+| `--no-model` | Literal grammar only. Reports the line number of the first unsupported line. No model or credentials needed. |
+| `--provider ollama` | Local Ollama, the default. Default model: `phi4`. |
+| `--provider anthropic` | Claude via the Anthropic Messages API. Set `ANTHROPIC_API_KEY`. Default model: `claude-haiku-4-5-20251001`. |
+| `--provider openai` | OpenAI Chat Completions. Set `OPENAI_API_KEY`. Default model: `gpt-4o-mini`. |
+
+Use `--model` to select a different model. For OpenAI-compatible servers, set `OPENAI_BASE_URL` to
+the API base (for example, `http://127.0.0.1:8000/v1`) and select a model the server supports. The
+server must support strict JSON Schema outputs. A remote base requires HTTPS and an API key; a
+loopback server can run without a key. A custom endpoint receives the key if set, so only point
+it at a server you trust. Claude support uses an API key, not a Claude Code login.
+
+Cloud compilation is opt-in. Only the unmatched line, translation instructions and schema are
+sent. Never put secrets in the checklist itself. No screenshots, UI trees, app files or runtime
+state go to the compiler.
 
 ## The proof folder
 
@@ -108,9 +127,12 @@ before running it: a translated line may misread what was meant. A plan step can
 | `plan.json` | the plan that was run |
 | `01.png`, `02.png` | the screen after each step |
 | `01-ui.json`, `02-ui.json` | the UI tree each step was matched against |
-| `screen.mov`, `captions.vtt`, `replay.mp4` | the recording, its step captions, and the two joined |
+| `screen.mov`, `captions.vtt` | the simulator recording and its step captions, available without FFmpeg |
+| `replay.mp4` | a standalone MP4 with embedded captions, when optional FFmpeg packaging succeeds |
 
 Screenshots and UI trees show whatever was on the simulator. Look through a proof folder before sharing it.
+If FFmpeg is missing or packaging fails, the report still links the recording and captions. A packaging warning
+does not change the test result.
 
 ## What it touches
 
@@ -121,13 +143,13 @@ Screenshots and UI trees show whatever was on the simulator. Look through a proo
 | The app's bundle | `Info.plist`, for bundle id, version and build | |
 | The app's data container | names, sizes and dates of files matching a file step; never their contents | nothing directly |
 | The simulator | its UI tree and screen | boots it; installs the app if given a `.app`; quits and relaunches the app; taps and types |
-| Network | | one local address (`127.0.0.1:11434`) during `compile` only, for lines that need the model |
+| Network | | `compile` only: unmatched lines go to local Ollama or the compiler endpoint you explicitly select. `--no-model` makes no model request. |
 
 - It changes app data indirectly: it taps real buttons, so whatever the app does on those taps happens.
 - It cannot reach a phone. A `.app` that is not a simulator build is refused, and everything else goes through
   `simctl`, which only drives simulators.
-- Replay calls no model and makes no network call of its own. XcodeBuildMCP, the helper that reads the screen
-  and taps, reports its own errors to Sentry by default. prufait calls it with
+- `run` never calls a compiler or model. XcodeBuildMCP reads the UI tree and sends taps and typing,
+  not prompts. It reports its own errors to Sentry by default. prufait calls it with
   `XCODEBUILDMCP_SENTRY_DISABLED=true`, the switch XcodeBuildMCP reads to turn that off, unless you have set
   that variable yourself.
 
@@ -149,8 +171,8 @@ the hold (2026-11-30, iOS 27.2).
 - Xcode's `simctl` for boot, install, launch, screenshots and video.
 - [XcodeBuildMCP](https://github.com/getsentry/XcodeBuildMCP)'s command line (MIT) for reading the screen and
   tapping.
-- FFmpeg for the captioned video.
-- Ollama with `phi4`, only for checklist lines that are not literal.
+- Optional FFmpeg, to package the recording and its captions together.
+- Optional models for compiling unmatched lines: Ollama, Claude via Anthropic, or OpenAI-compatible.
 
 ## The name
 

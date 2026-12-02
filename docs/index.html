@@ -227,7 +227,7 @@
       </div>
       <div class="verdict" style="--n:6">
         <span><code>PASS: /tmp/myapp-proof/index.html</code></span>
-        <span>Also in the folder: plan.json, report.json, screen.mov, captions.vtt, replay.mp4. Exit code 0.</span>
+        <span>Also in the folder: plan.json, report.json, screen.mov, captions.vtt, and replay.mp4 if FFmpeg packaging succeeds. Exit code 0.</span>
       </div>
     </div>
     <figcaption class="note">An example run. Highlighted: the exact text prufait looks for on screen, or the exact path in the app's data.</figcaption>
@@ -242,7 +242,7 @@
         <p>Reads the checklist and writes a plan you can read before anything runs. Each line goes one of three ways:</p>
         <div class="kinds">
           <div><b>A quoted label</b>Matched by pattern. No model sees it.</div>
-          <div><b>Any other wording</b>Sent to a model on your own Mac, one line at a time. The answer is thrown out unless its label, path or text is in your line word for word.</div>
+          <div><b>Any other wording</b>Sent one line at a time to local Ollama or the provider you choose. No model mode refuses unrecognized lines.</div>
           <div><b>Starts with "Manual:"</b>Kept as a check for a person, and reported as not run.</div>
         </div>
       </li>
@@ -261,7 +261,7 @@
             <li><span>Take a screenshot</span></li>
           </ol>
         </div>
-        <p class="after">It waits up to 8 seconds for each step and stops at the first one that fails. Then it stops the recording, captions it with the steps, and writes the report. Exit code 0 means every step passed, 1 means a step failed, 2 means the setup did.</p>
+        <p class="after">It waits up to 8 seconds for each step and stops at the first one that fails. It saves the recording and captions separately. If FFmpeg is available, it can also package them in one MP4. Exit code 0 means every step passed, 1 means a step failed, 2 means the setup did.</p>
       </li>
     </ol>
   </section>
@@ -276,13 +276,13 @@
         <tr><td>The app's bundle</td><td data-h="Reads"><code>Info.plist</code>, for the bundle id, version and build.</td><td class="none">Nothing.</td></tr>
         <tr><td>The app's data</td><td data-h="Reads">Names, sizes and dates of files a file check asks about. Never their contents.</td><td class="none">Nothing directly.</td></tr>
         <tr><td>The simulator</td><td data-h="Reads">Its UI tree and its screen.</td><td data-h="Changes">Boots it. Installs the app if given one. Quits and relaunches the app. Taps and types.</td></tr>
-        <tr><td>Network</td><td class="none">Nothing.</td><td data-h="Sends">One local address, <code>127.0.0.1:11434</code>, during <code>compile</code> only, for lines that need the model.</td></tr>
+        <tr><td>Network</td><td class="none">Nothing.</td><td data-h="Sends">During <code>compile</code> only, unmatched checklist lines go to local Ollama or the compiler endpoint you select. <code>--no-model</code> makes no model request.</td></tr>
       </tbody>
     </table>
     <ul>
       <li>It changes the app's data indirectly. It taps real buttons, so whatever the app does on those taps happens. It never resets the app.</li>
       <li>It cannot reach a phone. An app that is not a simulator build is refused, and everything else goes through <code>simctl</code>, which only drives simulators.</li>
-      <li>A run calls no model and makes no network call of its own. XcodeBuildMCP, the helper that reads the screen and taps, reports its own errors to Sentry by default. prufait calls it with <code>XCODEBUILDMCP_SENTRY_DISABLED=true</code>, the switch it reads to turn that off, unless you have set that variable yourself.</li>
+      <li>Replay uses no model. XcodeBuildMCP reads the UI tree and sends taps and typing. prufait calls it with <code>XCODEBUILDMCP_SENTRY_DISABLED=true</code> to turn off its error reporting unless you set that variable yourself.</li>
       <li>Screenshots and UI trees show whatever was on the simulator. Look through a proof folder before you share it.</li>
     </ul>
   </section>
@@ -302,7 +302,7 @@
   <section>
     <h2>Run it</h2>
 <pre><span class="dim"># turn the checklist into a plan, then read the plan</span>
-prufait compile checklist.md -o plan.json
+prufait compile checklist.md --no-model -o plan.json
 prufait check plan.json
 
 <span class="dim"># replay it on one simulator, into a new folder</span>
@@ -312,6 +312,7 @@ open /tmp/myapp-proof/index.html</pre>
       <li><code>xcodebuildmcp simulator list</code> shows the simulator UUIDs. Use one kept for testing.</li>
       <li><code>--bundle com.example.myapp</code> runs an app that is already installed and keeps its data.</li>
       <li><code>--wait 20</code> gives each step longer than 8 seconds. <code>--no-video</code> skips the recording.</li>
+      <li>Use <code>--no-model</code> for exact checklists, or <code>--provider anthropic</code> or <code>--provider openai</code> to opt into a different compiler. The <a href="https://github.com/vinniegarcia/prufait#choose-a-compiler">compiler setup</a> explains credentials and model choices.</li>
     </ul>
   </section>
 
@@ -337,8 +338,8 @@ open /tmp/myapp-proof/index.html</pre>
     <ul>
       <li>Xcode's <code>simctl</code>, to boot, install, launch, take screenshots and record.</li>
       <li><a href="https://github.com/getsentry/XcodeBuildMCP">XcodeBuildMCP</a>'s command line (MIT), to read the screen and tap.</li>
-      <li>FFmpeg, to join the recording and its captions.</li>
-      <li>Ollama with the <code>phi4</code> model, only for checklist lines that are not one of the shapes above.</li>
+      <li>Optional FFmpeg, to package the video and its captions together.</li>
+      <li>Optional model access for compilation: Ollama, Claude via the Anthropic API, or OpenAI-compatible.</li>
     </ul>
     <p>prufait itself is one Python file with no packages to install.</p>
   </section>

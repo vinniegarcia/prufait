@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""prufait: compile a checklist locally, then prove it on an iOS simulator."""
+"""prufait: compile a checklist, then prove it on a local iOS simulator."""
 
 import argparse
 import fcntl
 import html
+import ipaddress
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -15,6 +16,8 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 
@@ -22,6 +25,17 @@ import uuid
 UI = {"tap", "type", "see", "gone"}
 ACTIONS = sorted(UI | {"relaunch", "file"})
 ASSERTIONS = {"see", "gone", "file"}
+MODELS = {"ollama": "phi4", "anthropic": "claude-haiku-4-5-20251001", "openai": "gpt-4o-mini"}
+COMPILER_FIELDS = ("label", "identifier", "role", "path", "text")
+COMPILER_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["action", *COMPILER_FIELDS],
+    "properties": {
+        "action": {"type": "string", "enum": [*ACTIONS, "manual"]},
+        **{field: {"type": ["string", "null"]} for field in COMPILER_FIELDS},
+    },
+}
 
 
 class Failed(Exception):
@@ -77,61 +91,167 @@ def plan(value, *, fragment=False):
     return value
 
 
-def compile_checklist(checklist, model):
-    # Only the supplied checklist goes to the local model, not app files, screenshots or runtime state.
-    variants = []
-    for action in ACTIONS:
-        select_by = ("label", "identifier") if action in UI else (None,)
-        for selector in select_by:
-            required = ["action"] + ([selector] if selector else [])
-            possible = {"action", "caption"} | ({"label", "identifier", "role"} if selector else set())
-            if action in {"type", "file"}:
-                field = "text" if action == "type" else "path"
-                required.append(field)
-                possible.add(field)
-            fields = {field: {"type": "string"} for field in sorted(possible)}
-            fields["action"]["enum"] = [action]
-            variants.append({"type": "object", "properties": fields, "required": required,
-                             "additionalProperties": False})
-    schema = {
-        "type": "object", "additionalProperties": False, "required": ["version", "title", "steps", "manual"],
-        "properties": {
-            "version": {"type": "integer", "enum": [1]}, "title": {"type": "string"},
-            "steps": {"type": "array", "maxItems": 1, "items": {"anyOf": variants}},
-            "manual": {"type": "array", "maxItems": 1, "items": {"type": "string"}},
-        },
-    }
+def loopback_host(host):
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+class NoCompilerRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def compiler_json(url, headers, payload, provider):
+    # Do not follow redirects with a checklist line or forward credentials to a different endpoint.
+    handlers = [NoCompilerRedirect()]
+    if loopback_host(urllib.parse.urlsplit(url).hostname):
+        handlers.append(urllib.request.ProxyHandler({}))
+    request = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"),
+                                     headers={"Content-Type": "application/json", **headers})
+    try:
+        with urllib.request.build_opener(*handlers).open(request, timeout=180) as response:
+            return json.load(response)
+    except urllib.error.HTTPError as error:
+        error.close()
+        raise Invalid(f"{provider} compiler returned HTTP {error.code}. Check the endpoint, key and model.") from None
+    except OSError:
+        raise Invalid(f"Could not reach the {provider} compiler. Check the endpoint and try again.") from None
+    except ValueError:
+        raise Invalid(f"{provider} returned an invalid compiler response.") from None
+
+
+def compiler_output(text, provider):
+    try:
+        result = json.loads(text)
+    except (TypeError, ValueError):
+        raise Invalid(f"{provider} did not return a JSON object for the checklist line.") from None
+    if not isinstance(result, dict):
+        raise Invalid(f"{provider} did not return a JSON object for the checklist line.")
+    return result
+
+
+def compile_ollama(prompt, schema, model):
+    response = compiler_json("http://127.0.0.1:11434/api/generate", {}, {
+        "model": model, "prompt": prompt, "format": schema,
+        "stream": False, "options": {"temperature": 0},
+    }, "Ollama")
+    if not isinstance(response, dict) or response.get("done_reason") == "length":
+        raise Invalid("Ollama did not finish compiling the checklist line.")
+    return compiler_output(response.get("response"), "Ollama")
+
+
+def compile_anthropic(prompt, schema, model):
+    key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
+    if not key or not re.fullmatch(r"[!-~]+", key):
+        raise Invalid("Set a valid ANTHROPIC_API_KEY to use the Claude compiler.")
+    response = compiler_json("https://api.anthropic.com/v1/messages",
+                             {"x-api-key": key, "anthropic-version": "2026-10-21"}, {
+        "model": model, "max_tokens": 1024,
+        "messages": [{"role": "user", "content": prompt}],
+        "output_config": {"format": {"type": "json_schema", "schema": schema}},
+    }, "Claude")
+    malformed = "Claude returned a malformed compiler response."
+    if not isinstance(response, dict):
+        raise Invalid(malformed)
+    reason = response.get("stop_reason")
+    if reason == "refusal":
+        raise Invalid("Claude refused to compile the checklist line.")
+    if reason in ("max_tokens", "model_context_window_exceeded"):
+        raise Invalid("Claude did not finish compiling the checklist line.")
+    content = response.get("content")
+    if reason != "end_turn" or not isinstance(content, list):
+        raise Invalid(malformed)
+    text = []
+    for block in content:
+        if not isinstance(block, dict):
+            raise Invalid(malformed)
+        if block.get("type") in ("thinking", "redacted_thinking"):
+            continue
+        if block.get("type") != "text" or not isinstance(block.get("text"), str):
+            raise Invalid(malformed)
+        text.append(block["text"])
+    if len(text) != 1:
+        raise Invalid(malformed)
+    return compiler_output(text[0], "Claude")
+
+
+def compile_openai(prompt, schema, model):
+    base = os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1")
+    invalid_base = "OPENAI_BASE_URL must be an HTTP(S) base URL without credentials, query or fragment."
+    if re.search(r"[^!-~]|[\\?#]", base):
+        raise Invalid(invalid_base)
+    try:
+        parts = urllib.parse.urlsplit(base)
+        port = parts.port
+    except ValueError:
+        raise Invalid(invalid_base) from None
+    if (parts.scheme not in ("http", "https") or not parts.hostname or parts.username is not None
+            or port == 0 or not re.fullmatch(r"(?:[A-Za-z0-9._~!$&'()*+,;=:@/-]|%[0-9A-Fa-f]{2})*", parts.path)):
+        raise Invalid(invalid_base)
+    local = loopback_host(parts.hostname)
+    key = os.environ.get("OPENAI_API_KEY", "")
+    if not local and parts.scheme != "https":
+        raise Invalid("OPENAI_BASE_URL must use HTTPS for a non-loopback server.")
+    if not key and not local:
+        raise Invalid("Set OPENAI_API_KEY to use a non-loopback OpenAI endpoint.")
+    if re.search(r"[^!-~]", key):
+        raise Invalid("OPENAI_API_KEY must not contain whitespace or control characters.")
+    headers = {"Authorization": f"Bearer {key}"} if key else {}
+    url = urllib.parse.urlunsplit((parts.scheme, parts.netloc, parts.path.rstrip("/") + "/chat/completions", "", ""))
+    response = compiler_json(url, headers, {
+        "model": model, "messages": [{"role": "user", "content": prompt}],
+        "response_format": {"type": "json_schema", "json_schema": {
+            "name": "prufait_action", "strict": True, "schema": schema,
+        }},
+    }, "OpenAI")
+    malformed = "OpenAI returned an invalid chat completion response."
+    choices = response.get("choices") if isinstance(response, dict) else None
+    if not isinstance(choices, list) or len(choices) != 1 or not isinstance(choices[0], dict):
+        raise Invalid(malformed)
+    choice = choices[0]
+    message = choice.get("message")
+    if not isinstance(message, dict):
+        raise Invalid(malformed)
+    if message.get("refusal"):
+        raise Invalid("OpenAI refused to compile the checklist line.")
+    if choice.get("finish_reason") != "stop":
+        raise Invalid("OpenAI did not finish compiling the checklist line.")
+    return compiler_output(message.get("content"), "OpenAI")
+
+
+def compile_line(line, provider, model):
     instructions = (
-        'Translate exactly one line of an iOS simulator checklist. Return one step or one manual check, not both. '
+        'Translate exactly one line of an iOS simulator checklist into one action. '
         'The app starts already launched. "Tap" is tap. "Check visible" is see. "Check absent" is gone. '
-        'Only typing into an input uses type, with both label and text. Use exact visible labels, or explicit '
-        'accessibility identifiers. Do not invent labels, actions, paths, or outcomes. Role is optional. '
+        'Only typing into an input uses type, with a label or identifier and the exact text. '
+        'Use exact visible labels or explicit accessibility identifiers. Do not invent labels, '
+        'identifiers, paths, text, or outcomes. Role is optional. '
         'Use relaunch to reopen the app. Use file only for a provided relative app container path or glob. '
-        'Put checks explicitly marked manual, hardware-only, or impossible to express into manual. '
-        'Do not convert a manual check into a simulator assertion. Omit irrelevant fields.\n\n'
-        'Checklist:\n'
+        'Use manual for manual or hardware-only checks or wording that cannot be expressed as an action. '
+        'Set every unused field to null.\n\nChecklist line:\n'
     )
-    request = urllib.request.Request(
-        "http://127.0.0.1:11434/api/generate",
-        data=json.dumps({"model": model, "prompt": instructions + checklist, "format": schema,
-                         "stream": False, "options": {"temperature": 0}}).encode(),
-        headers={"Content-Type": "application/json"},
-    )
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    with opener.open(request, timeout=180) as response:
-        result = plan(json.loads(json.load(response)["response"]), fragment=True)
-    steps, manual = result["steps"], result.get("manual", [])
-    if len(steps) + len(manual) != 1 or any(
-        value not in checklist for step in steps for key, value in step.items()
-        if key in {"label", "identifier", "path", "text"}
-    ):
-        raise Invalid(f"Could not translate one literal step from {checklist!r}. Quote the exact label or use Manual:")
-    return steps, [checklist] if manual else []
+    compile_with = {"ollama": compile_ollama, "anthropic": compile_anthropic, "openai": compile_openai}[provider]
+    result = compile_with(instructions + line, COMPILER_SCHEMA, model)
+    if (set(result) != set(COMPILER_SCHEMA["required"])
+            or result["action"] not in (*ACTIONS, "manual")
+            or any(result[field] is not None and not isinstance(result[field], str) for field in COMPILER_FIELDS)):
+        raise Invalid("Compiler output does not match the action schema.")
+    step = {key: value for key, value in result.items() if value is not None}
+    if step == {"action": "manual"}:
+        return None
+    if any(step[key] not in line for key in ("label", "identifier", "path", "text") if key in step):
+        raise Invalid("Could not translate a literal step. Quote the exact label or use Manual:")
+    plan({"version": 1, "title": "Checklist line", "steps": [step]}, fragment=True)
+    return step
 
 
-def parse_checklist(checklist, model):
+def parse_checklist(checklist, provider, model=None):
     title, steps, manual = "iOS simulator checklist", [], []
-    for raw in checklist.splitlines():
+    for line_number, raw in enumerate(checklist.splitlines(), 1):
         line = re.sub(r"^\s*(?:\d+[.)]\s+|[-*]\s+)?", "", raw).strip()
         if not line:
             continue
@@ -167,9 +287,16 @@ def parse_checklist(checklist, model):
         elif clause.lower() in {"relaunch", "relaunch the app", "reopen the app"}:
             steps.append({"action": "relaunch"})
         else:
-            translated, notes = compile_checklist(line, model)
-            steps.extend(translated)
-            manual.extend(notes)
+            if provider is None:
+                raise Invalid(f"Line {line_number}: unsupported in --no-model mode. Use a documented literal form or Manual:")
+            try:
+                step = compile_line(line, provider, model or MODELS[provider])
+            except Invalid as error:
+                raise Invalid(f"Line {line_number}: {error}") from None
+            if step is None:
+                manual.append(line)
+            else:
+                steps.append(step)
     return plan({"version": 1, "title": title, "steps": steps, "manual": manual})
 
 
@@ -333,11 +460,23 @@ def caption_video(out, report):
         headline = " ".join(row["title"].split()).replace("-->", "→")
         cues.append(f"{timestamp(row['start'])} --> {timestamp(end)}\n"
                     f"{row['number']}. {html.escape(headline)} [{row['status']}]")
-    (out / "captions.vtt").write_text("WEBVTT\n\n" + "\n\n".join(cues) + "\n")
-    command("ffmpeg", "-v", "error", "-i", str(out / "screen.mov"), "-i", str(out / "captions.vtt"),
-            "-map", "0:v:0", "-map", "1:0", "-c:v", "copy", "-c:s", "mov_text", "-metadata:s:s:0",
-            "language=eng", "-movflags", "+faststart", str(out / "replay.mp4"))
-    report["video"] = "replay.mp4"
+    captions = out / "captions.vtt"
+    captions.write_text("WEBVTT\n\n" + "\n\n".join(cues) + "\n", encoding="utf-8")
+    report["captions"] = captions.name
+    try:
+        # Publish the MP4 only when FFmpeg has finished writing it.
+        with tempfile.TemporaryDirectory(dir=out) as directory:
+            replay = Path(directory) / "replay.mp4"
+            command("ffmpeg", "-v", "error", "-i", str(out / "screen.mov"), "-i", str(captions),
+                    "-map", "0:v:0", "-map", "1:0", "-c:v", "copy", "-c:s", "mov_text", "-metadata:s:s:0",
+                    "language=eng", "-movflags", "+faststart", str(replay))
+            replay.replace(out / replay.name)
+    except (Invalid, OSError, ValueError, subprocess.SubprocessError) as error:
+        report["video_warning"] = (f"Could not package replay.mp4: {error}. "
+                                   "Install FFmpeg or fix the reported error, then rerun for a captioned MP4. "
+                                   "The original recording and captions are available separately.")
+    else:
+        report["video"] = replay.name
 
 
 def write_report(out, report):
@@ -347,11 +486,32 @@ def write_report(out, report):
     status = escape(report["status"])
     build = " ".join(f"{report[key]}" for key in ("version", "build") if report.get(key))
     target = f'{report["bundle"]} ({build})' if build else report["bundle"]
-    video = f'<p><a href="{report["video"]}">Download captioned recording</a></p>' if "video" in report else ""
-    screen = "replay.mp4" if "video" in report else "screen.mov"
-    if (out / screen).exists():
-        video = (f'<video controls playsinline preload="metadata" width="360" src="{screen}">'
-                 '<track kind="captions" src="captions.vtt" srclang="en" default></video>' + video)
+    video = ""
+    screen = report.get("video")
+    captions = report.get("captions")
+    if screen:
+        video = f'<video controls playsinline preload="metadata" width="360" src="{screen}">'
+        if captions:
+            video += f'<track id="captions" kind="captions" src="{captions}" srclang="en" default>'
+        video += '</video>'
+        if captions:
+            # Some browsers block neighboring text tracks when the report is opened via file://.
+            content = json.dumps((out / captions).read_text(encoding="utf-8")).replace("<", r"\u003c")
+            video += ('<script>if (location.protocol === "file:") {'
+                      'document.getElementById("captions").src = URL.createObjectURL('
+                      f'new Blob([{content}], {{type: "text/vtt;charset=utf-8"}}));'
+                      '}</script>')
+    video_links = []
+    if screen == "replay.mp4":
+        video_links.append('<a href="replay.mp4" download>Download captioned MP4</a>')
+    if (out / "screen.mov").is_file():
+        video_links.append('<a href="screen.mov" download>Download simulator recording</a>')
+    if captions:
+        video_links.append(f'<a href="{captions}" download>Download captions</a>')
+    if video_links:
+        video += f'<p>{" · ".join(video_links)}</p>'
+    if "video_warning" in report:
+        video += f'<p><b>Video:</b> {escape(report["video_warning"])}</p>'
     rows = []
     for step in report["steps"]:
         links = " ".join(f'<a href="{step[key]}">{key}</a>' for key in ("screenshot", "snapshot") if key in step)
@@ -407,8 +567,6 @@ def run(args, scenario):
 
 def run_on_sim(args, scenario, out, report):
     udid, bundle = report["simulator"], report["bundle"]
-    if not args.no_video:
-        command("ffmpeg", "-version")
     sim(udid, "bootstatus", "-b")
     if args.app:
         sim(udid, "install", str(args.app.resolve()))
@@ -454,8 +612,18 @@ def run_on_sim(args, scenario, out, report):
                 break
     finally:
         if recorder:
-            finish_recording(recorder)
-            caption_video(out, report)
+            preserve_result = report["status"] == "FAIL" or sys.exc_info()[0] is not None
+            try:
+                finish_recording(recorder)
+                screen = out / "screen.mov"
+                if not screen.is_file() or not screen.stat().st_size:
+                    raise Invalid("Simulator did not produce a recording")
+                report["video"] = screen.name
+                caption_video(out, report)
+            except (Invalid, OSError, subprocess.SubprocessError) as error:
+                if not preserve_result:
+                    raise
+                report["video_warning"] = f"Video evidence could not be completed: {error}"
 
 
 def main(argv=None):
@@ -463,7 +631,10 @@ def main(argv=None):
     commands = parser.add_subparsers(dest="command", required=True)
     compile_cmd = commands.add_parser("compile", help="Translate a UTF-8 checklist into a reviewable JSON plan")
     compile_cmd.add_argument("checklist", help="Checklist file, or - for stdin")
-    compile_cmd.add_argument("--model", default="phi4", help="Local Ollama model (default: phi4)")
+    compiler = compile_cmd.add_mutually_exclusive_group()
+    compiler.add_argument("--provider", choices=MODELS, default="ollama", help="Compiler for unmatched lines (default: ollama)")
+    compiler.add_argument("--no-model", action="store_true", help="Compile literal forms only; reject unrecognized lines")
+    compile_cmd.add_argument("--model", help="Override the selected provider's default model")
     compile_cmd.add_argument("-o", "--out", type=Path, help="Write a new plan file instead of stdout")
     check = commands.add_parser("check", help="Validate a plan offline and print its JSON")
     check.add_argument("plan", type=Path)
@@ -480,10 +651,14 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         if args.command == "compile":
+            if args.no_model and args.model is not None:
+                raise Invalid("--model cannot be used with --no-model.")
+            if args.model is not None and not nonempty(args.model):
+                raise Invalid("--model must not be empty.")
             text = sys.stdin.read() if args.checklist == "-" else Path(args.checklist).read_text()
             if not nonempty(text):
                 raise Invalid("The checklist is empty")
-            scenario = parse_checklist(text, args.model)
+            scenario = parse_checklist(text, None if args.no_model else args.provider, args.model)
         else:
             scenario = plan(json.loads(args.plan.read_text()))
         if args.command == "run":
