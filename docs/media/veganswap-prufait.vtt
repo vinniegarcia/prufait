@@ -1,19 +1,19 @@
 WEBVTT
 
-00:00:00.233 --> 00:00:04.788
+00:00:02.000 --> 00:00:05.000
 1. Confirm the sample recipe is already vegan [PASS]
 
-00:00:04.788 --> 00:00:12.483
+00:00:05.000 --> 00:00:08.947
 2. Tap Save Recipe [PASS]
 
-00:00:12.483 --> 00:00:15.071
-3. Gone Save Recipe [PASS]
+00:00:08.947 --> 00:00:15.000
+3. Save button confirms the save [PASS]
 
-00:00:15.071 --> 00:00:22.530
+00:00:15.000 --> 00:00:21.000
 4. Tap Saved [PASS]
 
-00:00:22.530 --> 00:00:32.790
+00:00:21.000 --> 00:00:27.915
 5. Tap Recipes [PASS]
 
-00:00:32.790 --> 00:00:36.861
-6. Verify the Saved Recipes list is not empty [PASS]
+00:00:27.915 --> 00:00:29.585
+6. Recipe found [PASS]
