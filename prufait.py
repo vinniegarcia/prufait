@@ -532,8 +532,11 @@ def find_movie_box(file, limit, name):
 
 def movie_duration(screen):
     with screen.open("rb") as file:
-        movie = find_movie_box(file, screen.stat().st_size, b"moov")
-        header = find_movie_box(file, movie, b"mvhd")
+        # simctl records one video track. The movie header can include time with no frames.
+        movie = find_movie_box(file, os.fstat(file.fileno()).st_size, b"moov")
+        track = find_movie_box(file, movie, b"trak")
+        media = find_movie_box(file, track, b"mdia")
+        header = find_movie_box(file, media, b"mdhd")
         data = file.read(min(header - file.tell(), 32))
     if len(data) >= 20 and data[0] == 0:
         timescale, duration = struct.unpack_from(">II", data, 12)

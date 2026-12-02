@@ -17,7 +17,10 @@ spec = importlib.util.spec_from_file_location(
 )
 prufait = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(prufait)
-MOVIE = b"\0\0\0\x08mdat" + struct.pack(">I4sI4s5I", 36, b"moov", 28, b"mvhd", 0, 0, 0, 1000, 9000)
+MOVIE = struct.pack(
+    ">I4sI4sI4s5II4sI4sI4s5I", 8, b"mdat", 80, b"moov", 28, b"mvhd", 0, 0, 0, 1000, 12000,
+    44, b"trak", 36, b"mdia", 28, b"mdhd", 0, 0, 0, 1000, 9000,
+)
 
 
 @unittest.skipUnless(sys.platform == "darwin", "Simulator replay runs on macOS")
