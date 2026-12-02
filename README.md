@@ -14,9 +14,9 @@ ln -s "$PWD/prufait/prufait.py" /usr/local/bin/prufait   # or anywhere on your P
 brew install xcodebuildmcp ffmpeg
 ```
 
-It needs a Mac with Xcode. It is written for Python 3.9 or later and has been run on 3.15. FFmpeg is only
-for the captioned video, and Ollama only for checklist lines that are not written in one of the exact shapes
-below.
+It needs a Mac with Xcode, and Python 3.9 or later: a full run has been done on 3.9.6 (the one Xcode ships)
+and the tests on 3.15. FFmpeg is only for the captioned video, and Ollama only for checklist lines that are
+not written in one of the exact shapes below.
 
 ## What it does
 
@@ -68,7 +68,8 @@ open /tmp/myapp-proof/index.html
 
 ## Writing a checklist
 
-One action or one check per line, with exact labels in quotes.
+One action or one check per line, with exact labels in quotes. This one is
+[examples/checklist.md](./examples/checklist.md).
 
 ```markdown
 # Saved model export
