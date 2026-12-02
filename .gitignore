@@ -1,6 +1,10 @@
 __pycache__/
 *.pyc
 .DS_Store
+*.egg-info/
+build/
+dist/
+.venv/
 # Proof folders hold screenshots of whatever was on the simulator.
 proof/
 *-proof/

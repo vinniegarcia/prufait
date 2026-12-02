@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "prufait"
+dynamic = ["version"]
+description = "Compile a checklist and prove it on a local iOS simulator."
+readme = "README.md"
+requires-python = ">=3.9"
+license = "MIT"
+
+[project.scripts]
+prufait = "prufait:main"
+
+[project.urls]
+Homepage = "https://vinniegarcia.com/prufait/"
+Source = "https://github.com/vinniegarcia/prufait"
+
+[tool.setuptools]
+py-modules = ["prufait"]
+
+[tool.setuptools.dynamic]
+version = {attr = "prufait.__version__"}

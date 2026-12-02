@@ -11,14 +11,14 @@ simulator you name, never on a phone.
 ## Install
 
 ```sh
-git clone https://github.com/vinniegarcia/prufait.git
-ln -s "$PWD/prufait/prufait.py" /usr/local/bin/prufait   # or anywhere on your PATH
+pipx install git+https://github.com/vinniegarcia/prufait.git
+prufait --version
 brew install xcodebuildmcp
 ```
 
-It needs a Mac with Xcode, and Python 3.9 or later: a full run has been done on 3.9.6 (the one Xcode ships)
-and the tests on 3.15. Install FFmpeg only if you want a standalone captioned MP4. A model is optional
-and never needed to replay a plan.
+Use Python 3.9 or later. `compile` and `check` don't need Xcode; `run` needs a Mac with Xcode and
+XcodeBuildMCP. Install FFmpeg only for a standalone captioned MP4. A model is optional and never needed
+for replay. Prefer a checkout? Run `pipx install .` from the repo, or run `python3 prufait.py` directly.
 
 ## What it does
 
@@ -67,6 +67,8 @@ open /tmp/myapp-proof/index.html
 - Setup and fixtures are the app's business and happen before the run. The runner cold-launches the app and
   does not reset its data.
 - Exit codes: `0` passed, `1` the scenario failed, `2` setup or tooling failed.
+- Use `-` for stdin with any command. For example, `prufait compile checklist.md --no-model | prufait check -`
+  validates the plan without creating a file. `compile` and `check` keep their JSON on stdout.
 
 ## Writing a checklist
 
@@ -91,6 +93,7 @@ These shapes compile with no model:
 |---|---|
 | `Tap "Label".` (also `Press`, `Choose`) | a tap on the control with that exact label |
 | `Tap match 2 of "Label".` | a tap on the second control with that label |
+| `Type "butter" into "Ingredient".` | replace the field's text with the quoted string |
 | `Check that "Text" is visible.` (also `Verify`, `Make sure`, `appears`) | wait until it is on screen |
 | `Check that "Text" is gone.` (also `is not visible`, `is absent`) | wait until it is off screen |
 | ``Check that a new file exists at `tmp/*/model.usdz`.`` | one new or changed, nonempty file in the app's data container |
@@ -99,7 +102,7 @@ These shapes compile with no model:
 
 Unmatched phrasing goes to local Ollama by default. Read the compiled plan before running it: a
 translation may misread the intent. You can also write a plan directly, including steps that use
-an accessibility `identifier` or `role`, or a `type` step that replaces a field's contents.
+an accessibility `identifier` or `role`.
 
 ### Choose a compiler
 
@@ -159,6 +162,7 @@ does not change the test result.
 
 - Scroll, drag or move a slider. Only what is on screen can be tapped or seen.
 - Tell whether a tap worked. A tap step passes when the tap was sent, so follow each tap with a check.
+- Guarantee that text landed. Follow typing with a check. XcodeBuildMCP's typing uses single-line US keyboard characters.
 - Tell that a menu item has scrolled out of sight. It is still listed, and a tap on it does nothing.
 - Catch text that shows for under about 8 seconds (a "Copied" caption). Each step takes a few seconds, so
   check what the action left behind.

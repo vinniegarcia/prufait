@@ -2,7 +2,9 @@ import importlib.util
 import json
 from pathlib import Path
 import plistlib
+import struct
 import subprocess
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -15,8 +17,10 @@ spec = importlib.util.spec_from_file_location(
 )
 prufait = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(prufait)
+MOVIE = b"\0\0\0\x08mdat" + struct.pack(">I4sI4s5I", 36, b"moov", 28, b"mvhd", 0, 0, 0, 1000, 9000)
 
 
+@unittest.skipUnless(sys.platform == "darwin", "Simulator replay runs on macOS")
 class VideoEvidenceTests(unittest.TestCase):
     def run_proof(self, *, ffmpeg="missing", no_video=False, outcome="PASS", recording_error=None,
                   write_recording=True):
@@ -40,7 +44,7 @@ class VideoEvidenceTests(unittest.TestCase):
 
         def start(_udid, path):
             if write_recording:
-                path.write_bytes(b"raw recording")
+                path.write_bytes(MOVIE)
             return object(), prufait.time.monotonic()
 
         def execute(_step, _udid, _bundle, _container, _before, evidence, _wait):
@@ -97,7 +101,7 @@ class VideoEvidenceTests(unittest.TestCase):
                 self.assertEqual(report["captions"], "captions.vtt")
                 self.assertIn("Install FFmpeg", report["video_warning"])
                 self.assertIn("Install FFmpeg", page)
-                self.assertEqual((out / "screen.mov").read_bytes(), b"raw recording")
+                self.assertEqual((out / "screen.mov").read_bytes(), MOVIE)
                 self.assertIn(f"Saved &lt;/script&gt; &amp; ready [{status}]", (out / "captions.vtt").read_text())
                 self.assertFalse((out / "replay.mp4").exists())
                 self.assertIn('src="screen.mov"', page)
@@ -114,7 +118,7 @@ class VideoEvidenceTests(unittest.TestCase):
         self.assertIn("Bad <codec>", report["video_warning"])
         self.assertIn("Bad &lt;codec&gt;", page)
         self.assertNotIn("Bad <codec>", page)
-        self.assertEqual((out / "screen.mov").read_bytes(), b"raw recording")
+        self.assertEqual((out / "screen.mov").read_bytes(), MOVIE)
         self.assertTrue((out / "captions.vtt").is_file())
         self.assertEqual(list(out.rglob("*.mp4")), [])
 
@@ -156,6 +160,21 @@ class VideoEvidenceTests(unittest.TestCase):
         result, _, report, _ = self.run_proof(write_recording=False)
         self.assertEqual((result, report["status"]), (2, "ERROR"))
         self.assertEqual(report["error"], "Simulator did not produce a recording")
+
+
+class CaptionTimingTests(unittest.TestCase):
+    def test_slow_wall_clock_cues_fit_the_raw_movie_without_ffmpeg(self):
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory)
+            (out / "screen.mov").write_bytes(MOVIE)
+            report = {"steps": [
+                {"number": 1, "start": 0, "end": 10, "title": "Save", "status": "PASS"},
+                {"number": 2, "start": 10, "end": 12, "title": "Check Saved", "status": "PASS"},
+            ]}
+            with patch.object(prufait, "command", side_effect=FileNotFoundError("ffmpeg")):
+                prufait.caption_video(out, report)
+            self.assertIn("00:00:07.500 --> 00:00:09.000\n2. Check Saved [PASS]",
+                          (out / "captions.vtt").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

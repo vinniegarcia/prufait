@@ -59,6 +59,34 @@ class PlanContractTests(unittest.TestCase):
                          [("see", "Library"), ("tap", "Help"), ("see", "Support")])
         self.assertEqual(scenario["manual"], ["Check LiDAR on a phone."])
 
+    def test_no_model_typing_round_trips_through_stdin_check(self):
+        compiled = subprocess.run(
+            [sys.executable, str(CLI), "compile", "-", "--no-model"],
+            input='Type "  O\\"Brien  " into "Name".\nCheck that "Save" is visible.\n',
+            capture_output=True, text=True,
+        )
+        self.assertEqual(compiled.returncode, 0, compiled.stderr)
+        checked = subprocess.run(
+            [sys.executable, str(CLI), "check", "-"], input=compiled.stdout, capture_output=True, text=True,
+        )
+        self.assertEqual(checked.returncode, 0, checked.stderr)
+        self.assertEqual(json.loads(checked.stdout)["steps"][0],
+                         {"action": "type", "label": "Name", "text": '  O"Brien  '})
+
+    def test_run_stdin_rejects_bad_simulator_with_a_discovery_command(self):
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory) / "run"
+            result = subprocess.run(
+                [sys.executable, str(CLI), "run", "-", "--simulator", "iPhone",
+                 "--bundle", "com.example.demo", "--out", str(out)],
+                input=json.dumps({"version": 1, "title": "Demo", "steps": [{"action": "see", "label": "Home"}]}),
+                capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, 2)
+            hint = "xcrun simctl list devices available" if sys.platform == "darwin" else "Replay needs macOS"
+            self.assertIn(hint, result.stderr)
+            self.assertFalse(out.exists())
+
 
 class HelperTests(unittest.TestCase):
     def helper_sees(self, **environment):
